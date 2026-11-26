@@ -10,6 +10,7 @@ An open-source keyboard configurator that runs in your browser. It remaps keys a
 - **Per-key lighting** with paint, box-select, eyedropper, fill, rainbow, gradient, random and colour-by-key-type tools. Changes reach the keyboard live, and you can control underglow (unmapped) LEDs separately.
 - **Firmware effects** (mode, brightness, speed, colour), and you can save them to the keyboard's memory.
 - **Profiles:** export or import JSON. Colours also persist per device in the browser.
+- **Auto-scan:** runs automatically when no driver recognises a keyboard. It reads every interface's report descriptor (report IDs and exact lengths), listens for traffic, reads feature reports and tries read-only handshakes (QMK VIA/Vial, Logitech HID++). Then it recommends the interface and report settings to use and can draft a device spec from them.
 - **Protocol Lab:** lists every HID interface, sends and receives raw output and feature reports, logs all traffic, and tests a device spec live. This is how unsupported keyboards become supported.
 - **Demo keyboard**, so you can try everything without hardware.
 

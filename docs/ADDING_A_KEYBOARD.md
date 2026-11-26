@@ -4,8 +4,8 @@ Most "proprietary" keyboard apps do something simple underneath: they send short
 
 ## 1. Find the configuration interface
 
-1. Open the app, click **Connect keyboard**, choose the keyboard, then open **Protocol Lab**.
-2. Look for an interface with a **vendor-defined** usage page (`0xFF00`–`0xFFFF`). That's almost always where configuration goes. Note its usage page, usage, report IDs and whether it uses output or feature reports.
+1. Open the app, click **Connect keyboard** and choose the keyboard. If no driver recognises it, **Auto-scan** runs automatically (you can also run it from **Protocol Lab → Scan device**). It recommends an interface, a report type, a report ID and the exact length, and **Start a spec from this** creates a draft spec with those values.
+2. To check by hand, look for an interface with a **vendor-defined** usage page (`0xFF00`–`0xFFFF`). That's almost always where configuration goes. Note its usage page, usage, report IDs and whether it uses output or feature reports.
 3. Note the USB vendor and product IDs shown in the sidebar.
 
 > Browsers block access to the standard keyboard/mouse interfaces (usage page `0x0001`). That isn't a problem, because vendor apps don't configure through them either.
@@ -43,7 +43,7 @@ Copy [`specs/TEMPLATE.json`](../specs/TEMPLATE.json) and fill it in.
 | `match[]` | `vendorId`, `productId`, optional `usagePage`/`usage` to choose the interface |
 | `transport.type` | `"output"` (interrupt OUT / `sendReport`) or `"feature"` (`sendFeatureReport`) |
 | `transport.reportId` | Report ID; `0` if the interface doesn't use IDs |
-| `transport.length` | Report size in bytes, **excluding** the report ID. Packets are zero-padded to this |
+| `transport.length` | Report size in bytes, **excluding** the report ID. Packets are zero-padded to this. It must match the descriptor exactly, or the browser reports "Failed to write the report" (Auto-scan shows the right value) |
 | `transport.delayMs` | Pause between packets (some firmwares drop packets sent too fast) |
 | `transport.awaitReply` | Wait for an input report (or read back the feature report) after each packet |
 | `layout` | `"ansi-104"`, `"ansi-87"`, `"ansi-61"` or `{ "kle": [...] }` with `KeyboardEvent.code` legends (e.g. `"KeyA"`, `"ShiftLeft"`) |
