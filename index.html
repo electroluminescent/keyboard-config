@@ -199,6 +199,15 @@
         <!-- Protocol Lab -->
         <div id="panel-lab" class="tab-panel" hidden>
           <div class="lab-grid">
+            <div class="panel span2" id="scan-panel">
+              <div class="row between">
+                <h3>Auto-scan</h3>
+                <button id="scan-run" class="btn small primary">Scan device</button>
+              </div>
+              <p class="muted small">Reads each interface's report descriptor, listens for traffic, reads feature reports and tries read-only handshakes for known protocols (QMK VIA/Vial, Logitech HID++). It never sends write commands.</p>
+              <div id="scan-status" class="muted small"></div>
+              <div id="scan-result"></div>
+            </div>
             <div class="panel">
               <h3>Interfaces</h3>
               <p class="muted small">One physical keyboard exposes several HID interfaces. Configuration traffic almost always uses a vendor-defined one (usage page ≥ 0xFF00).</p>
@@ -210,7 +219,7 @@
                   <option value="feature">Feature report</option>
                 </select>
                 <label>ID <input id="lab-id" type="number" min="0" max="255" value="0" style="width:4.5em"></label>
-                <label>Pad to <input id="lab-len" type="number" min="0" max="1024" value="32" style="width:5em"></label>
+                <label title="Leave empty to use the exact length from the report descriptor">Length <input id="lab-len" type="number" min="1" max="4096" placeholder="auto" style="width:5em"></label>
               </div>
               <textarea id="lab-data" rows="3" spellcheck="false" placeholder="01 00 00 … (hex)"></textarea>
               <div class="row wrap">

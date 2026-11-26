@@ -84,7 +84,8 @@
       this.vendorId = 0xfeed;
       this.productId = 0x0001;
       this.productName = 'Mock Vial Pad';
-      this.collections = [{ usagePage: 0xff60, usage: 0x61, inputReports: [{ reportId: 0 }], outputReports: [{ reportId: 0 }], featureReports: [] }];
+      const r32 = { reportId: 0, items: [{ reportSize: 8, reportCount: 32 }] };
+      this.collections = [{ usagePage: 0xff60, usage: 0x61, inputReports: [r32], outputReports: [r32], featureReports: [] }];
     }
     async open() { this.opened = true; }
     async close() { this.opened = false; }

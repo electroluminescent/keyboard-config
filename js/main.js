@@ -1,8 +1,9 @@
-import { webHidSupported, HidChannel, collectionsOf, hex, parseHex, fmtId } from './hid.js';
+import { webHidSupported, HidChannel, hex, parseHex, fmtId } from './hid.js';
 import { KEYCODES, GROUPS, byId, BY_CODE, rawEntry, defaultForCode } from './keycodes.js';
 import { hexToRgb, rgbToHex, hsvToRgb, mix, contrastText } from './color.js';
 import { pickDriver, DemoDriver } from './drivers/registry.js';
 import { SpecDriver, validateSpec, specMatchesDevice } from './drivers/spec.js';
+import { scanDevices, describeInterface, usableReports, specSkeleton } from './scan.js';
 
 const $ = (s) => document.querySelector(s);
 const $$ = (s) => [...document.querySelectorAll(s)];
@@ -207,6 +208,8 @@ async function disconnect(silent = false) {
   state.devices = [];
   state.labDevice = null;
   state.listening = false;
+  $('#scan-result').replaceChildren();
+  $('#scan-status').textContent = '';
   if (!silent) showWelcome();
 }
 
@@ -247,6 +250,7 @@ function showUnsupported(reason) {
   $('#definition-panel').hidden = true;
   renderTabs();
   switchTab('lab');
+  runScan();
 }
 
 // ---------------------------------------------------------------- sidebar
@@ -811,6 +815,10 @@ async function importProfile(p) {
 
 // ---------------------------------------------------------------- protocol lab
 
+function reportsText(list) {
+  return list.map((r) => `${r.id} (${r.len} B)`).join(', ');
+}
+
 function renderIfaces() {
   const box = $('#lab-ifaces');
   box.replaceChildren();
@@ -818,37 +826,58 @@ function renderIfaces() {
     box.innerHTML = '<p class="muted small">Connect a real keyboard to list its interfaces.</p>';
     return;
   }
-  if (!state.labDevice) {
-    state.labDevice = state.devices.find((d) => collectionsOf(d).some((c) => c.usagePage >= 0xff00)) || state.devices[0];
+  if (!state.labDevice || !state.devices.includes(state.labDevice)) {
+    state.labDevice = state.devices.find((d) => describeInterface(d).some((c) => c.vendor && !c.protected))
+      || state.devices.find((d) => describeInterface(d).some((c) => !c.protected)) || state.devices[0];
+    fillLabFromDevice(state.labDevice);
   }
   state.devices.forEach((dev, i) => {
-    const cols = collectionsOf(dev);
-    const vendor = cols.some((c) => c.usagePage >= 0xff00);
+    const cols = describeInterface(dev);
+    const vendor = cols.some((c) => c.vendor);
+    const allProtected = cols.every((c) => c.protected);
     const lab = document.createElement('label');
-    lab.className = `iface${vendor ? ' vendor' : ''}`;
+    lab.className = `iface${vendor ? ' vendor' : ''}${allProtected ? ' blocked' : ''}`;
     const radio = document.createElement('input');
     radio.type = 'radio';
     radio.name = 'iface';
     radio.checked = dev === state.labDevice;
-    radio.addEventListener('change', () => { state.labDevice = dev; });
+    radio.addEventListener('change', () => { state.labDevice = dev; fillLabFromDevice(dev); });
     const text = document.createElement('div');
     const head = document.createElement('div');
-    head.innerHTML = `<strong>Interface ${i + 1}</strong>${vendor ? ' · <span style="color:var(--accent)">vendor-defined</span>' : ''}`;
+    const strong = document.createElement('strong');
+    strong.textContent = `Interface ${i + 1}`;
+    head.append(strong);
+    if (vendor) head.insertAdjacentHTML('beforeend', ' · <span style="color:var(--accent)">vendor-defined</span>');
+    if (allProtected) head.insertAdjacentHTML('beforeend', ' · <span style="color:var(--err)">blocked by browser</span>');
     text.append(head);
     for (const c of cols) {
       const line = document.createElement('div');
       line.className = 'meta';
       const reports = [
-        c.inputReports.length ? `in ${c.inputReports.join(',')}` : '',
-        c.outputReports.length ? `out ${c.outputReports.join(',')}` : '',
-        c.featureReports.length ? `feat ${c.featureReports.join(',')}` : '',
+        c.input.length ? `in ${reportsText(c.input)}` : '',
+        c.output.length ? `out ${reportsText(c.output)}` : '',
+        c.feature.length ? `feat ${reportsText(c.feature)}` : '',
       ].filter(Boolean).join(' · ');
-      line.innerHTML = `<code>${fmtId(c.usagePage)}/${fmtId(c.usage)}</code> ${reports}`;
+      const code = document.createElement('code');
+      code.textContent = `${fmtId(c.usagePage)}/${fmtId(c.usage)}`;
+      line.append(code, ` ${c.protected ? '(keyboard/mouse input, protected)' : reports || 'no reports'}`);
       text.append(line);
     }
     lab.append(radio, text);
     box.append(lab);
   });
+}
+
+/** Pre-fill the send form with the interface's first usable report. */
+function fillLabFromDevice(dev, prefer) {
+  if (!dev) return;
+  const out = usableReports(dev, 'output');
+  const feat = usableReports(dev, 'feature');
+  const pick = prefer || (out.length ? { type: 'output', reportId: out[0].id } : feat.length ? { type: 'feature', reportId: feat[0].id } : null);
+  if (!pick) return;
+  $('#lab-type').value = pick.type;
+  $('#lab-id').value = pick.reportId;
+  $('#lab-len').value = '';
 }
 
 async function labChannel() {
@@ -863,23 +892,168 @@ async function labChannel() {
   return state.labChannels.get(dev);
 }
 
+/** Validate the send form against the report descriptor; returns { type, id, bytes }. */
+function labPacket(forRead = false) {
+  const dev = state.labDevice;
+  if (!dev) throw new Error('Connect a device and pick an interface first.');
+  const type = forRead ? 'feature' : $('#lab-type').value;
+  const id = +$('#lab-id').value || 0;
+  const valid = usableReports(dev, type);
+  const label = type === 'feature' ? 'feature' : 'output';
+  if (!valid.length) {
+    const other = usableReports(dev, type === 'feature' ? 'output' : 'feature');
+    throw new Error(`This interface has no usable ${label} reports${other.length ? ` (it has ${type === 'feature' ? 'output' : 'feature'} reports: ${reportsText(other)})` : ''}. Pick another interface or run Auto-scan.`);
+  }
+  const rep = valid.find((r) => r.id === id);
+  if (!rep) throw new Error(`Report ID ${id} isn't ${type === 'feature' ? 'a feature' : 'an output'} report on this interface. Valid: ${reportsText(valid)}.`);
+  if (forRead) return { type, id, bytes: null };
+  const data = parseHex($('#lab-data').value);
+  if (!data.length) throw new Error('Enter the packet bytes (hex), without the report ID.');
+  const override = +$('#lab-len').value || 0;
+  const len = override || rep.len;
+  if (data.length > len) throw new Error(`Packet is ${data.length} bytes but report ${id} is ${len} bytes long.`);
+  const bytes = new Uint8Array(len);
+  bytes.set(data);
+  return { type, id, bytes };
+}
+
 async function labSend() {
   await guarded(async () => {
+    const { type, id, bytes } = labPacket();
     const ch = await labChannel();
-    let bytes = parseHex($('#lab-data').value);
-    const pad = +$('#lab-len').value || 0;
-    if (pad > bytes.length) { const b = new Uint8Array(pad); b.set(bytes); bytes = b; }
-    const id = +$('#lab-id').value || 0;
-    if ($('#lab-type').value === 'feature') await ch.exclusive(() => ch.sendFeature(id, bytes));
+    if (type === 'feature') await ch.exclusive(() => ch.sendFeature(id, bytes));
     else await ch.exclusive(() => ch.sendOutput(id, bytes));
   }, 'Send failed');
 }
 
 async function labReadFeature() {
   await guarded(async () => {
+    const { id } = labPacket(true);
     const ch = await labChannel();
-    await ch.exclusive(() => ch.receiveFeature(+$('#lab-id').value || 0));
+    await ch.exclusive(() => ch.receiveFeature(id));
   }, 'Read failed');
+}
+
+// ---------------------------------------------------------------- auto-scan
+
+let lastScan = null;
+
+async function runScan() {
+  if (!state.devices.length) { toast('Connect a keyboard first.'); return; }
+  const status = $('#scan-status');
+  const btn = $('#scan-run');
+  btn.disabled = true;
+  $('#scan-result').replaceChildren();
+  busy(true);
+  try {
+    // Release lab channels so the scan owns the interfaces; reuse a driver's open channel.
+    for (const ch of state.labChannels.values()) { try { await ch.close(); } catch { /* ignore */ } }
+    state.labChannels.clear();
+    logLine('sim', '--- auto-scan start ---');
+    lastScan = await scanDevices(state.devices, {
+      log: hidLog,
+      getChannel: (dev) => (state.driver?.ch?.device === dev ? state.driver.ch : null),
+      onProgress: (m) => { status.textContent = m; },
+    });
+    logLine('sim', '--- auto-scan done ---');
+    status.textContent = `Scanned ${state.devices.length} interface(s).`;
+    renderScan(lastScan);
+  } catch (e) {
+    status.textContent = '';
+    toast(`Scan failed: ${e.message}`, true);
+  } finally {
+    btn.disabled = false;
+    busy(false);
+  }
+}
+
+function el(tag, cls, text) {
+  const e = document.createElement(tag);
+  if (cls) e.className = cls;
+  if (text != null) e.textContent = text;
+  return e;
+}
+
+function renderScan(scan) {
+  const box = $('#scan-result');
+  box.replaceChildren();
+  const rec = scan.recommendation;
+
+  const recBox = el('div', `scan-rec${rec ? '' : ' none'}`);
+  if (rec) {
+    const t = rec.transport;
+    recBox.append(el('div', 'scan-title', rec.knownProtocol ? `Detected: ${rec.knownProtocol}` : 'Best candidate for configuration traffic'));
+    const p = el('div');
+    p.textContent = t
+      ? `Interface ${rec.result.index + 1} (${fmtId(rec.collection.usagePage)}/${fmtId(rec.collection.usage)}) · ${t.type} report ID ${t.reportId} · ${t.length} bytes (excluding the report ID)`
+      : `Interface ${rec.result.index + 1}, but it declares no output or feature reports.`;
+    recBox.append(p);
+    const row = el('div', 'row wrap');
+    if (t) {
+      const use = el('button', 'btn small primary', 'Use these settings');
+      use.addEventListener('click', () => {
+        state.labDevice = rec.device;
+        renderIfaces();
+        fillLabFromDevice(rec.device, t);
+        toast('Send form set to the recommended report.');
+      });
+      const draft = el('button', 'btn small', 'Start a spec from this');
+      draft.addEventListener('click', () => {
+        $('#spec-text').value = JSON.stringify(specSkeleton(rec), null, 2);
+        $('#spec-text').scrollIntoView({ behavior: 'smooth', block: 'center' });
+      });
+      row.append(use, draft);
+    }
+    if (rec.knownProtocol && /VIA|Vial/.test(rec.knownProtocol) && state.driver?.constructor.id !== 'via') {
+      const reconnect = el('button', 'btn small', 'Connect with the QMK driver');
+      reconnect.addEventListener('click', () => openDevices(state.devices));
+      row.append(reconnect);
+    }
+    recBox.append(row);
+  } else {
+    recBox.append(el('div', 'scan-title', 'No usable interface found'));
+  }
+  box.append(recBox);
+
+  if (scan.hints.length) {
+    const ul = el('ul', 'notes');
+    scan.hints.forEach((h) => ul.append(el('li', null, h)));
+    box.append(ul);
+  }
+
+  const table = el('div', 'scan-ifaces');
+  for (const r of scan.results) {
+    const card = el('div', `scan-iface${r === rec?.result ? ' best' : ''}`);
+    const status = !r.usable ? ['blocked', 'Blocked by browser']
+      : r.openError ? ['blocked', `Open failed: ${r.openError}`]
+        : r.score >= 100 ? ['good', 'Known protocol'] : r.score >= 40 ? ['ok', 'Candidate'] : ['meh', 'Unlikely'];
+    const head = el('div', 'row between');
+    head.append(el('strong', null, `Interface ${r.index + 1}`), el('span', `badge ${status[0]}`, status[1]));
+    card.append(head);
+    for (const c of r.cols) {
+      const line = el('div', 'meta');
+      const parts = c.protected ? ['protected input'] : [
+        c.output.length && `out ${reportsText(c.output)}`,
+        c.feature.length && `feat ${reportsText(c.feature)}`,
+        c.input.length && `in ${reportsText(c.input)}`,
+      ].filter(Boolean);
+      const code = el('code', null, `${fmtId(c.usagePage)}/${fmtId(c.usage)}`);
+      line.append(code, ` ${parts.join(' · ') || 'no reports'}`);
+      card.append(line);
+    }
+    for (const f of r.featureReads) {
+      card.append(el('div', `meta ${f.ok ? '' : 'bad'}`, f.ok ? `feature ${f.id} read: ${f.len} B  ${hex(f.sample)}${f.len > 16 ? ' …' : ''}` : `feature ${f.id} read failed: ${f.error}`));
+    }
+    for (const u of r.unsolicited.values()) {
+      card.append(el('div', 'meta', `unsolicited input ${u.id}: ${u.count}× ${u.len} B  ${hex(u.sample)}`));
+    }
+    for (const pr of r.probes) {
+      card.append(el('div', `meta ${pr.ok ? 'goodtxt' : ''}`, `${pr.name}: ${pr.ok ? '✓' : '✗'} ${pr.detail}`));
+    }
+    if (r.reasons.length && r.usable && !r.openError) card.append(el('div', 'meta', `Why: ${r.reasons.join(', ')}`));
+    table.append(card);
+  }
+  box.append(table);
 }
 
 async function useSpecText() {
@@ -1034,6 +1208,7 @@ function wire() {
 
   // lab
   $('#lab-send').addEventListener('click', labSend);
+  $('#scan-run').addEventListener('click', runScan);
   $('#lab-getfeature').addEventListener('click', labReadFeature);
   $('#log-clear').addEventListener('click', () => $('#log').replaceChildren());
   $('#log-copy').addEventListener('click', async () => {
