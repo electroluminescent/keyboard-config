@@ -1,0 +1,257 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Keyboard Config: open-source keyboard configurator</title>
+  <meta name="description" content="Open-source, in-browser keyboard configurator: remap keys and set per-key RGB lighting over WebHID, without vendor software.">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect x='2' y='8' width='28' height='16' rx='3' fill='%2312161f' stroke='%237cf0c4' stroke-width='2'/%3E%3Crect x='6' y='12' width='4' height='3' fill='%23ff6b9a'/%3E%3Crect x='12' y='12' width='4' height='3' fill='%23ffd166'/%3E%3Crect x='18' y='12' width='4' height='3' fill='%237cf0c4'/%3E%3Crect x='9' y='18' width='14' height='3' fill='%235aa9ff'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="logo" aria-hidden="true"></span>
+      <span>Keyboard&nbsp;Config</span>
+    </div>
+    <div class="topbar-actions">
+      <span id="device-pill" class="pill" hidden></span>
+      <button id="btn-connect" class="btn primary">Connect keyboard</button>
+      <button id="btn-demo" class="btn">Try demo</button>
+      <button id="btn-disconnect" class="btn" hidden>Disconnect</button>
+    </div>
+  </header>
+
+  <div id="banner" class="banner" hidden></div>
+
+  <main>
+    <!-- Welcome -->
+    <section id="welcome" class="welcome">
+      <h1>Configure your keyboard in the browser.</h1>
+      <p class="lede">Remap keys and set per-key RGB lighting without the vendor's app. Nothing to install; your keyboard talks to this page directly over <abbr title="the browser's USB HID API">WebHID</abbr>.</p>
+      <div class="cta-row">
+        <button class="btn primary big" data-action="connect">Connect keyboard</button>
+        <button class="btn big" data-action="demo">Try the demo keyboard</button>
+      </div>
+      <div id="recent" class="recent" hidden></div>
+      <div class="cards">
+        <article class="card">
+          <h3>QMK · VIA · Vial</h3>
+          <p>Detected automatically. Vial boards load their own layout; VIA boards need their definition JSON. Per-key colours use VialRGB.</p>
+        </article>
+        <article class="card">
+          <h3>Vendor keyboards</h3>
+          <p>Supported through community <em>device specs</em>: small JSON files that describe a vendor's USB protocol as packet templates.</p>
+        </article>
+        <article class="card">
+          <h3>Not supported yet?</h3>
+          <p>Connect it anyway. The <strong>Protocol Lab</strong> lets you inspect interfaces, replay captured packets and test a spec before contributing it.</p>
+        </article>
+      </div>
+      <p class="fineprint">Requires a Chromium-based desktop browser (Chrome, Edge, Opera). Firefox and Safari don't support WebHID. On Linux, grant your user access to the device's <code>hidraw</code> node (see the README).</p>
+    </section>
+
+    <!-- Workspace -->
+    <section id="workspace" class="workspace" hidden>
+      <aside class="sidebar">
+        <div class="panel">
+          <h2 id="dev-name">Keyboard</h2>
+          <dl id="dev-details" class="details"></dl>
+          <ul id="dev-notes" class="notes"></ul>
+        </div>
+
+        <div id="definition-panel" class="panel" hidden>
+          <h3>Keyboard layout needed</h3>
+          <p class="muted">Load this keyboard's VIA/Vial definition (<code>.json</code>) to map matrix positions to physical keys.</p>
+          <label class="btn file">Load definition JSON<input id="def-file" type="file" accept=".json,application/json" hidden></label>
+          <details>
+            <summary>No definition? Use a plain grid</summary>
+            <div class="row">
+              <label>Rows <input id="grid-rows" type="number" min="1" max="32" value="6"></label>
+              <label>Cols <input id="grid-cols" type="number" min="1" max="32" value="17"></label>
+              <button id="grid-apply" class="btn small">Use grid</button>
+            </div>
+          </details>
+        </div>
+
+        <div class="panel">
+          <h3>Profile</h3>
+          <div class="stack">
+            <button id="profile-export" class="btn small">Export profile…</button>
+            <label class="btn small file">Import profile…<input id="profile-import" type="file" accept=".json,application/json" hidden></label>
+          </div>
+          <label class="check"><input id="opt-reapply" type="checkbox" checked> Re-apply saved colours on connect</label>
+        </div>
+      </aside>
+
+      <div class="content">
+        <nav class="tabs" role="tablist">
+          <button role="tab" data-tab="keymap" class="tab active">Keymap</button>
+          <button role="tab" data-tab="lighting" class="tab">Lighting</button>
+          <button role="tab" data-tab="lab" class="tab">Protocol Lab</button>
+        </nav>
+
+        <div id="board-area">
+          <div class="toolbar">
+            <div class="group" id="layer-group">
+              <span class="label">Layer</span>
+              <div id="layers" class="seg"></div>
+            </div>
+            <div class="group">
+              <span class="label">Select</span>
+              <select id="select-by">
+                <option value="">Quick select…</option>
+                <option value="all">All keys</option>
+                <option value="none">None</option>
+                <option value="invert">Invert</option>
+                <option value="Letters">Letters</option>
+                <option value="Numbers">Number row</option>
+                <option value="Function">F-keys</option>
+                <option value="Modifiers">Modifiers</option>
+                <option value="Navigation">Navigation &amp; arrows</option>
+                <option value="Numpad">Numpad</option>
+                <option value="Symbols">Symbols</option>
+              </select>
+              <span id="sel-count" class="muted">0 selected</span>
+            </div>
+            <div class="group right" id="tool-group" hidden>
+              <span class="label">Tool</span>
+              <div class="seg" id="tools">
+                <button data-tool="select" class="active" title="Select keys (drag to box-select, Shift/Ctrl to add)">Select</button>
+                <button data-tool="paint" title="Click or drag over keys to paint">Paint</button>
+                <button data-tool="pick" title="Pick a key's colour">Pick</button>
+              </div>
+            </div>
+          </div>
+          <div id="board-wrap" class="board-wrap">
+            <div id="keyboard" class="keyboard" tabindex="0" aria-label="Keyboard layout"></div>
+            <div id="select-rect" class="select-rect" hidden></div>
+          </div>
+        </div>
+
+        <!-- Keymap panel -->
+        <div id="panel-keymap" class="tab-panel">
+          <div class="picker-head">
+            <input id="kc-search" type="search" placeholder="Search keycodes…">
+            <div id="kc-groups" class="chips"></div>
+            <button id="kc-listen" class="btn small" title="Press a key on any keyboard to assign it">Assign by key press</button>
+            <span class="raw">
+              <input id="kc-raw" placeholder="0x0000" size="7" title="Raw firmware keycode (hex)">
+              <button id="kc-raw-apply" class="btn small">Assign raw</button>
+            </span>
+          </div>
+          <div id="kc-grid" class="kc-grid"></div>
+          <p class="muted hint">Select keys on the board, then click a keycode. Changes are written to the keyboard immediately.</p>
+        </div>
+
+        <!-- Lighting panel -->
+        <div id="panel-lighting" class="tab-panel" hidden>
+          <div class="light-grid">
+            <div class="panel">
+              <h3>Per-key colour</h3>
+              <div id="perkey-unavailable" class="muted" hidden>This keyboard's driver doesn't support per-key colours. Use effects instead.</div>
+              <div id="perkey-tools">
+                <div class="row">
+                  <input id="color" type="color" value="#7cf0c4">
+                  <input id="color-hex" value="#7cf0c4" size="8" spellcheck="false">
+                  <div id="swatches" class="swatches"></div>
+                </div>
+                <div class="row wrap">
+                  <button class="btn small" data-light="paint">Colour selected</button>
+                  <button class="btn small" data-light="fill">Fill all</button>
+                  <button class="btn small" data-light="off-sel">Turn off selected</button>
+                  <button class="btn small" data-light="off-all">All off</button>
+                </div>
+                <div class="row wrap">
+                  <button class="btn small" data-light="rainbow">Rainbow</button>
+                  <button class="btn small" data-light="gradient">Gradient →</button>
+                  <input id="color2" type="color" value="#5aa9ff" title="Gradient end colour">
+                  <button class="btn small" data-light="random">Random</button>
+                  <button class="btn small" data-light="by-type">Colour by key type</button>
+                </div>
+                <div id="underglow-row" class="row" hidden>
+                  <span class="label">Underglow / unmapped LEDs</span>
+                  <input id="underglow" type="color" value="#000000">
+                </div>
+                <div class="row wrap sep">
+                  <label class="check"><input id="live" type="checkbox" checked> Live update</label>
+                  <button id="send-colors" class="btn small">Send to keyboard</button>
+                </div>
+              </div>
+            </div>
+            <div class="panel" id="effects-panel">
+              <h3>Effects</h3>
+              <div id="effects-unavailable" class="muted" hidden>No firmware effects available through this driver.</div>
+              <div id="effects-tools">
+                <label class="field">Effect <select id="effect"></select></label>
+                <label class="field">Brightness <input id="brightness" type="range" min="0" max="100" value="80"></label>
+                <label class="field">Speed <input id="speed" type="range" min="0" max="255" value="128"></label>
+                <p class="muted small">Effect colour uses the colour picker.</p>
+                <button id="apply-effect" class="btn small">Apply effect</button>
+              </div>
+              <div class="sep">
+                <button id="save-device" class="btn small primary">Save to keyboard memory</button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Protocol Lab -->
+        <div id="panel-lab" class="tab-panel" hidden>
+          <div class="lab-grid">
+            <div class="panel">
+              <h3>Interfaces</h3>
+              <p class="muted small">One physical keyboard exposes several HID interfaces. Configuration traffic almost always uses a vendor-defined one (usage page ≥ 0xFF00).</p>
+              <div id="lab-ifaces" class="ifaces"></div>
+              <h3>Send report</h3>
+              <div class="row wrap">
+                <select id="lab-type">
+                  <option value="output">Output report</option>
+                  <option value="feature">Feature report</option>
+                </select>
+                <label>ID <input id="lab-id" type="number" min="0" max="255" value="0" style="width:4.5em"></label>
+                <label>Pad to <input id="lab-len" type="number" min="0" max="1024" value="32" style="width:5em"></label>
+              </div>
+              <textarea id="lab-data" rows="3" spellcheck="false" placeholder="01 00 00 … (hex)"></textarea>
+              <div class="row wrap">
+                <button id="lab-send" class="btn small primary">Send</button>
+                <button id="lab-getfeature" class="btn small">Read feature report</button>
+              </div>
+            </div>
+            <div class="panel">
+              <div class="row between">
+                <h3>Traffic log</h3>
+                <div class="row">
+                  <label class="check"><input id="log-pause" type="checkbox"> Pause</label>
+                  <button id="log-copy" class="btn small">Copy</button>
+                  <button id="log-clear" class="btn small">Clear</button>
+                </div>
+              </div>
+              <pre id="log" class="log"></pre>
+            </div>
+            <div class="panel span2">
+              <h3>Test a device spec</h3>
+              <p class="muted small">Paste a spec (see <a href="https://github.com/electroluminescent/keyboard-config/blob/main/docs/ADDING_A_KEYBOARD.md" target="_blank" rel="noopener">Adding a keyboard</a>) and connect with it. Valid specs are remembered in this browser.</p>
+              <textarea id="spec-text" rows="8" spellcheck="false" placeholder='{ "spec": 1, "name": "…", "match": [ … ], … }'></textarea>
+              <div class="row wrap">
+                <button id="spec-use" class="btn small primary">Connect with this spec</button>
+                <label class="btn small file">Load spec file<input id="spec-file" type="file" accept=".json,application/json" hidden></label>
+                <button id="spec-template" class="btn small">Insert template</button>
+                <span id="spec-msg" class="muted small"></span>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="foot">
+    <span>Open source · MIT · <a href="https://github.com/electroluminescent/keyboard-config" target="_blank" rel="noopener">GitHub</a></span>
+    <span class="muted">Your keyboard data never leaves this browser.</span>
+  </footer>
+
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+  <script type="module" src="js/main.js"></script>
+</body>
+</html>
